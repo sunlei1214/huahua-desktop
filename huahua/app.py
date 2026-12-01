@@ -61,7 +61,7 @@ class HuaHuaApp(QObject):
 
         QTimer.singleShot(700, self._greet)
         QTimer.singleShot(1600, self._first_run_hint)
-        QTimer.singleShot(12000, self._auto_wechat_backup)
+        QTimer.singleShot(5000, self._auto_wechat_backup)
 
     # ------------------------------------------------------------------
     def _wire(self):
@@ -212,28 +212,28 @@ class HuaHuaApp(QObject):
     def _auto_wechat_backup(self):
         if self._quitting:
             return
-        if not self.config.get("wechat.enabled", False):
-            return
-        if not self.config.get("wechat.auto_backup", False):
-            return
         source = Path(str(self.config.get("wechat.storage", "") or ""))
         token = secrets.unprotect(self.config.get("wechat.baidu_token_enc", ""))
         if not source.is_dir() or not token:
             return
         if self._wechat_worker is not None and self._wechat_worker.isRunning():
             return
-        remote = str(self.config.get("wechat.remote_dir", "/华华备份/微信") or "/华华备份/微信")
+        remote = "/华华备份/微信"
         destination = self.config.path.parent / "wechat_backups"
-        worker = WeChatBackupWorker(source, destination, token, remote)
+        worker = WeChatBackupWorker(source, destination, token, remote, include_media=False)
         self._wechat_worker = worker
 
         def done(result: str):
             archive, _, _remote = result.partition("|")
             self.config.set("wechat.last_backup", archive)
+            self.config.set("wechat.last_remote", _remote)
+            self.config.set("wechat.last_error", "")
             self.config.save()
             self.tray.showMessage("微信备份完成", f"已上传到百度网盘：{_remote}", self.tray.icon(), 5000)
 
         def failed(error: str):
+            self.config.set("wechat.last_error", error[:300])
+            self.config.save()
             self.tray.showMessage("微信备份失败", error[:180], self.tray.icon(), 6000)
 
         worker.completed.connect(done)

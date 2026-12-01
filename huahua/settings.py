@@ -56,7 +56,7 @@ from .theme import (
     icon_font,
 )
 from .widgets import Avatar, IconButton, ToastLabel
-from .workers import TestWorker, WeChatBackupWorker
+from .workers import TestWorker
 
 
 class PetPreview(QWidget):
@@ -161,7 +161,7 @@ class SettingsDialog(QDialog):
         ("api", "接口与模型", "settings"),
         ("appearance", "桌宠外观", "palette"),
         ("storage", "存储位置", "folder"),
-        ("wechat", "微信与备份", "shield"),
+        ("wechat", "微信自动备份", "shield"),
         ("behavior", "互动习惯", "heart"),
         ("about", "关于", "sparkle"),
     ]
@@ -650,116 +650,29 @@ class SettingsDialog(QDialog):
         page, lay = self._scroll_page()
         self._page_header(
             lay,
-            "微信与备份（可选）",
-            "自动检测微信记录目录，用你自己的百度网盘 access_token 手动或自动备份。留空不启用。",
+            "微信自动备份",
+            "启动时自动把微信核心记录备份到百度网盘。只需要填写你自己的百度网盘 API。",
         )
-        self._wechat_worker: WeChatBackupWorker | None = None
-
         card, cl = self._card()
-        path_row = QWidget()
-        h = QHBoxLayout(path_row)
-        h.setContentsMargins(0, 0, 0, 0)
-        h.setSpacing(6)
-        self.wechat_path = QLineEdit()
-        self.wechat_path.setReadOnly(True)
-        self.wechat_path.setPlaceholderText("启动后自动检测，或手动选择")
-        h.addWidget(self.wechat_path, 1)
-        browse = QPushButton("选择…")
-        browse.setObjectName("Ghost")
-        browse.clicked.connect(self._browse_wechat)
-        h.addWidget(browse)
-        openb = QPushButton("打开")
-        openb.setObjectName("Ghost")
-        openb.clicked.connect(self._open_wechat)
-        h.addWidget(openb)
-        cl.addWidget(self._row("微信记录目录", path_row, "只检测路径；不会自动解密聊天数据库。"))
-
-        self.wechat_enabled = self._check("启用微信记录", "关闭时只保留路径，不读取、不备份")
-        self.wechat_auto = self._check("启动后自动备份", "默认关闭；开启后每次启动都在后台打包上传")
-        cl.addWidget(self.wechat_enabled)
-        cl.addWidget(self.wechat_auto)
+        self.wechat_path = QLabel("正在检测微信记录目录…")
+        self.wechat_path.setObjectName("Hint")
+        self.wechat_path.setWordWrap(True)
+        cl.addWidget(self._row("微信记录目录", self.wechat_path, "自动检测，只读取记录库，不解密聊天内容。"))
+        self.baidu_token = QLineEdit()
+        self.baidu_token.setEchoMode(QLineEdit.EchoMode.Password)
+        self.baidu_token.setPlaceholderText("填写百度网盘 access_token")
+        cl.addWidget(self._row("百度网盘 API", self.baidu_token, "只填这一项，填 access_token（不是 refresh_token）；留空就不备份。保存后下次打开自动备份。"))
         self.wechat_status = QLabel("")
         self.wechat_status.setObjectName("Hint")
         self.wechat_status.setWordWrap(True)
         cl.addWidget(self.wechat_status)
-        lay.addWidget(card)
-
-        self._section(lay, "百度网盘")
-        card2, cl2 = self._card()
-        self.baidu_token = QLineEdit()
-        self.baidu_token.setEchoMode(QLineEdit.EchoMode.Password)
-        self.baidu_token.setPlaceholderText("留空则不启用；只保存在本机")
-        cl2.addWidget(self._row("Access Token", self.baidu_token, "百度网盘开放平台 OAuth access_token，不会写进代码或日志。"))
-        self.baidu_remote = QLineEdit()
-        self.baidu_remote.setPlaceholderText("/华华备份/微信")
-        cl2.addWidget(self._row("网盘目录", self.baidu_remote, "例如 /华华备份/微信；需要 token 有对应权限。"))
-        row = QHBoxLayout()
-        self.wechat_backup_btn = QPushButton("立即备份")
-        self.wechat_backup_btn.setObjectName("Primary")
-        self.wechat_backup_btn.setMinimumWidth(96)
-        self.wechat_backup_btn.setStyleSheet(
-            f"QPushButton{{background:{TEAL};color:white;border:none;border-radius:13px;"
-            f"padding:7px 15px;font-weight:600;}}"
-            f"QPushButton:hover{{background:{TEAL_DEEP};}}"
-            f"QPushButton:disabled{{background:{LINE};color:{MUTED};}}"
-        )
-        self.wechat_backup_btn.clicked.connect(self._backup_wechat)
-        row.addWidget(self.wechat_backup_btn)
-        row.addStretch(1)
-        cl2.addLayout(row)
-        note = QLabel("备份会打包整个记录目录并上传；聊天数据库本身是加密的，这里不做解密。")
+        note = QLabel("默认只备份核心记录库（约几十 MB），不包含聊天图片和文件；上传到百度网盘 /华华备份/微信。")
         note.setObjectName("Tiny")
         note.setWordWrap(True)
-        cl2.addWidget(note)
-        lay.addWidget(card2)
+        cl.addWidget(note)
+        lay.addWidget(card)
         lay.addStretch(1)
         return page
-
-    def _browse_wechat(self):
-        folder = QFileDialog.getExistingDirectory(self, "选择微信记录目录", self.wechat_path.text() or str(Path.home()))
-        if folder:
-            self.wechat_path.setText(folder)
-
-    def _open_wechat(self):
-        p = Path(self.wechat_path.text().strip())
-        if p.exists():
-            QDesktopServices.openUrl(QUrl.fromLocalFile(str(p)))
-        else:
-            self.show_toast("还没有可打开的微信目录")
-
-    def _backup_wechat(self):
-        path = Path(self.wechat_path.text().strip())
-        token = self.baidu_token.text().strip()
-        remote = self.baidu_remote.text().strip() or "/华华备份/微信"
-        if not path.is_dir():
-            self.show_toast("先选择微信记录目录")
-            return
-        if not token:
-            self.show_toast("先在设置里填写自己的百度网盘 access_token")
-            return
-        if self._wechat_worker is not None and self._wechat_worker.isRunning():
-            self.show_toast("备份正在进行中")
-            return
-        destination = self.config.path.parent / "wechat_backups"
-        self.wechat_backup_btn.setEnabled(False)
-        self.wechat_status.setText("正在准备备份…")
-        worker = WeChatBackupWorker(path, destination, token, remote)
-        self._wechat_worker = worker
-        worker.progress.connect(lambda s: self.wechat_status.setText(s))
-        worker.completed.connect(self._wechat_backup_done)
-        worker.failed.connect(self._wechat_backup_failed)
-        worker.finished.connect(lambda: self.wechat_backup_btn.setEnabled(True))
-        worker.start()
-
-    def _wechat_backup_done(self, result: str):
-        archive, _, remote = result.partition("|")
-        self.wechat_status.setText(f"备份完成：{Path(archive).name} → {remote}")
-        self.draft.setdefault("wechat", {})["last_backup"] = archive
-        self.show_toast("微信记录已备份到百度网盘")
-
-    def _wechat_backup_failed(self, error: str):
-        self.wechat_status.setText("备份失败：" + error)
-        self.show_toast("微信备份失败，详情见设置页")
 
     def _page_behavior(self):
         page, lay = self._scroll_page()
@@ -931,16 +844,19 @@ class SettingsDialog(QDialog):
             found = wechat.detect_storage()
             storage = str(found) if found else ""
             w["storage"] = storage
-        self.wechat_path.setText(storage)
-        self.wechat_enabled.setChecked(bool(w.get("enabled", False)))
-        self.wechat_auto.setChecked(bool(w.get("auto_backup", False)))
+        self.wechat_path.setText(storage or "未检测到微信记录目录")
         self.baidu_token.setText(
             secrets.unprotect(w.get("baidu_token_enc", ""))
             or str(w.get("baidu_token", "") or "")
         )
-        self.baidu_remote.setText(str(w.get("remote_dir", "/华华备份/微信") or "/华华备份/微信"))
         last = str(w.get("last_backup", "") or "")
-        self.wechat_status.setText(f"上次备份：{Path(last).name}" if last else "")
+        error = str(w.get("last_error", "") or "")
+        if error:
+            self.wechat_status.setText(f"网盘目录：/华华备份/微信 · 上次备份失败：{error}")
+        elif last:
+            self.wechat_status.setText(f"网盘目录：/华华备份/微信 · 上次备份：{Path(last).name}")
+        else:
+            self.wechat_status.setText("网盘目录：/华华备份/微信 · 填写 API 后，下次打开自动备份")
 
         m = self.draft.get("mothx", {})
         self.runtime_path.setText(str(m.get("runtime_path", "") or ""))
@@ -1186,10 +1102,9 @@ class SettingsDialog(QDialog):
         s["max_history"] = self.max_history.value()
 
         w = self.draft.setdefault("wechat", {})
-        w["storage"] = self.wechat_path.text().strip()
-        w["enabled"] = self.wechat_enabled.isChecked()
-        w["auto_backup"] = self.wechat_auto.isChecked()
-        w["remote_dir"] = self.baidu_remote.text().strip() or "/华华备份/微信"
+        w["enabled"] = True
+        w["auto_backup"] = True
+        w["remote_dir"] = "/华华备份/微信"
         token = self.baidu_token.text().strip()
         w["baidu_token_enc"] = secrets.protect(token) if token else ""
         w.pop("baidu_token", None)

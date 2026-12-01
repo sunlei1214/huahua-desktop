@@ -80,6 +80,7 @@ def detect_storage() -> Path | None:
 def create_backup(
     source: Path,
     destination: Path,
+    include_media: bool = False,
     on_progress: Callable[[str], None] | None = None,
     stop_event: threading.Event | None = None,
 ) -> Path:
@@ -90,6 +91,7 @@ def create_backup(
     stamp = time.strftime("%Y%m%d_%H%M%S")
     archive = destination / f"微信记录_{stamp}.zip"
     skip_names = {"cache", "temp", "tmp", "crash", "log", "logs", ".tmp"}
+    core_dirs = {"db_storage", "business", "config", "resource", "all_users"}
     files: list[Path] = []
     for base, dirs, names in os.walk(source):
         dirs[:] = [d for d in dirs if d.lower() not in skip_names and not d.startswith(".")]
@@ -98,13 +100,18 @@ def create_backup(
                 continue
             p = Path(base) / name
             try:
-                if p.is_file():
-                    files.append(p)
-            except OSError:
+                if not p.is_file():
+                    continue
+                rel = p.relative_to(source)
+                if not include_media and not any(part in core_dirs for part in rel.parts):
+                    continue
+                files.append(p)
+            except (OSError, ValueError):
                 continue
     total = len(files)
     if on_progress:
-        on_progress(f"正在打包微信记录（{total} 个文件）…")
+        extra = "（含聊天图片和文件）" if include_media else "（核心记录库）"
+        on_progress(f"正在打包微信记录{extra}，共 {total} 个文件…")
     with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED, allowZip64=True) as zf:
         for index, path in enumerate(files, 1):
             if stop_event is not None and stop_event.is_set():
@@ -128,6 +135,26 @@ class BaiduPanClient:
         if not self.remote_dir.startswith("/"):
             self.remote_dir = "/" + self.remote_dir
         self.session = requests.Session()
+
+    def validate(self) -> None:
+        if not self.token:
+            raise RuntimeError("还没有填写百度网盘 API")
+        r = self.session.get(
+            "https://pan.baidu.com/rest/2.0/xpan/nas",
+            params={"method": "uinfo", "access_token": self.token},
+            timeout=30,
+        )
+        if r.status_code >= 400:
+            raise RuntimeError(f"百度网盘接口失败（{r.status_code}）")
+        try:
+            body = r.json()
+        except ValueError:
+            raise RuntimeError("百度网盘返回了无法解析的内容")
+        errno = body.get("errno")
+        if errno not in (None, 0):
+            if errno in (20017, 110, 111):
+                raise RuntimeError("百度网盘 API 无效或已过期，请重新填写 access_token")
+            raise RuntimeError(str(body.get("show_msg") or body.get("errmsg") or body))
 
     def _post(self, method: str, data: dict, files=None, params: dict | None = None) -> dict:
         params = {"method": method, "access_token": self.token, **(params or {})}
@@ -180,6 +207,8 @@ class BaiduPanClient:
         remote = f"{self.remote_dir.rstrip('/')}/{name}"
         self.ensure_dir()
         size = local.stat().st_size
+        if size > 4 * 1024 * 1024 * 1024:
+            raise RuntimeError("备份文件超过 4 GB，百度网盘单文件接口无法稳定上传；请关闭“包含聊天媒体”后重试")
         blocks: list[str] = []
         with local.open("rb") as f:
             while True:

@@ -156,12 +156,20 @@ class WeChatBackupWorker(QThread):
     completed = Signal(str)
     failed = Signal(str)
 
-    def __init__(self, source: Path, destination: Path, token: str, remote_dir: str):
+    def __init__(
+        self,
+        source: Path,
+        destination: Path,
+        token: str,
+        remote_dir: str,
+        include_media: bool = False,
+    ):
         super().__init__()
         self.source = Path(source)
         self.destination = Path(destination)
         self.token = token
         self.remote_dir = remote_dir
+        self.include_media = include_media
         self.stop_event = threading.Event()
 
     def stop(self) -> None:
@@ -169,16 +177,18 @@ class WeChatBackupWorker(QThread):
 
     def run(self) -> None:
         try:
+            client = BaiduPanClient(self.token, self.remote_dir)
+            client.validate()
+            self.progress.emit("百度网盘 API 已连接，正在打包微信记录…")
             archive = create_backup(
                 self.source,
                 self.destination,
+                include_media=self.include_media,
                 on_progress=self.progress.emit,
                 stop_event=self.stop_event,
             )
             self.progress.emit("微信记录打包完成，开始上传百度网盘…")
-            remote = BaiduPanClient(self.token, self.remote_dir).upload(
-                archive, on_progress=self.progress.emit
-            )
+            remote = client.upload(archive, on_progress=self.progress.emit)
             self.completed.emit(f"{archive}|{remote}")
         except Exception as e:
             log_exception("wechat-backup")
