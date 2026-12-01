@@ -240,6 +240,29 @@ class HuaHuaApp(QObject):
         worker.failed.connect(failed)
         worker.start()
 
+    def activate(self):
+        """Show the existing pet/chat when the user opens 华华.exe again."""
+        if self._quitting:
+            return
+        if not self.pet.isVisible():
+            self.pet.show()
+        self.pet._clamp_to_screen()
+        self.pet.raise_()
+        self.pet.activateWindow()
+        self.tray.show()
+        if self.agent.isVisible():
+            self.agent.show_panel()
+        else:
+            self.open_chat()
+            self.chat.raise_()
+            self.chat.activateWindow()
+        self.tray.showMessage(
+            "华华在这里",
+            "桌宠和对话窗口已经叫出来了。",
+            QSystemTrayIcon.MessageIcon.Information,
+            3000,
+        )
+
     # ------------------------------------------------------------------
     def open_chat(self, mode: str | None = None, session_id: str | None = None):
         if not self.pet.isVisible():

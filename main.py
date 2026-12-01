@@ -11,12 +11,28 @@ from pathlib import Path
 os.environ.setdefault("QT_ENABLE_HIGHDPI_SCALING", "1")
 
 from PySide6.QtCore import QDir, QLockFile, Qt
+from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtGui import QFont, QIcon
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from huahua import APP_TITLE, __version__, theme
 from huahua.app import HuaHuaApp
 from huahua.config import APP_DIR, LOG_PATH
+
+
+ACTIVATE_NAME = "huahua_desktop_activate"
+
+
+def activate_existing() -> bool:
+    """Ask the already-running instance to show itself instead of just nagging."""
+    sock = QLocalSocket()
+    sock.connectToServer(ACTIVATE_NAME)
+    if not sock.waitForConnected(1500):
+        return False
+    sock.write(b"show")
+    sock.waitForBytesWritten(800)
+    sock.disconnectFromServer()
+    return True
 
 
 def install_excepthook():
@@ -55,13 +71,32 @@ def main() -> int:
     if not lock.tryLock(120):
         if lock.removeStaleLockFile():
             if not lock.tryLock(120):
-                QMessageBox.information(None, "华华和熙熙已经在桌面上", "小工具已经在运行啦，看看屏幕右下角，或者点系统托盘里的小图标。")
+                if activate_existing():
+                    return 0
+                QMessageBox.information(None, "华华和熙熙已经在桌面上", "小工具已经在运行啦，但这次没能把它叫出来。请在任务管理器结束华华.exe 后重新打开。")
                 return 0
         else:
-            QMessageBox.information(None, "华华和熙熙已经在桌面上", "小工具已经在运行啦，看看屏幕右下角，或者点系统托盘里的小图标。")
+            if activate_existing():
+                return 0
+            QMessageBox.information(None, "华华和熙熙已经在桌面上", "小工具已经在运行啦，但这次没能把它叫出来。请在任务管理器结束华华.exe 后重新打开。")
             return 0
 
     controller = HuaHuaApp(app)
+
+    QLocalServer.removeServer(ACTIVATE_NAME)
+    activation = QLocalServer()
+    if activation.listen(ACTIVATE_NAME):
+        def show_existing():
+            while activation.hasPendingConnections():
+                connection = activation.nextPendingConnection()
+                if connection is not None:
+                    connection.readAll()
+                    connection.disconnectFromServer()
+            controller.activate()
+
+        activation.newConnection.connect(show_existing)
+
+    app.aboutToQuit.connect(activation.close)
     app.aboutToQuit.connect(lambda: lock.unlock())
     return app.exec()
 
