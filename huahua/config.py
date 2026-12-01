@@ -114,6 +114,14 @@ def default_config() -> dict[str, Any]:
             "model": "",
             "thinking": "medium",
         },
+        "wechat": {
+            "storage": "",
+            "enabled": False,
+            "baidu_token_enc": "",
+            "remote_dir": "/华华备份/微信",
+            "auto_backup": False,
+            "last_backup": "",
+        },
         "behavior": {
             "notify": True,
             "sound": True,

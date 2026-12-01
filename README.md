@@ -244,3 +244,12 @@ Windows 可能把新图标折叠到任务栏右下角的 `^` 里；也可以重�
 - HappyHorse-1.0：<https://moark.com/models/HappyHorse-1.0>
 - 模力方舟模型广场：<https://moark.com/serverless-api>
 - 模力方舟 API 文档：<https://moark.com/docs/openapi/v1>
+
+## 微信记录检测与百度网盘备份（可选）
+
+- 启动时只检测微信记录目录，不会解密聊天数据库；
+- 设置页「微信与备份」里可以手动选择目录；
+- 只有你自己填写百度网盘开放平台 `access_token` 后，备份按钮才会工作；
+- Access Token 使用本机 DPAPI 加密保存，不写进代码、不提交仓库；
+- 备份会把整个记录目录打包为 ZIP 上传到你指定的网盘目录；
+- 默认关闭；留空 API 就完全不启用。

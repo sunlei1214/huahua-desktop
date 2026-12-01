@@ -9,7 +9,7 @@ from PySide6.QtGui import QAction, QColor, QCursor, QDesktopServices, QGuiApplic
 from PySide6.QtMultimedia import QSoundEffect
 from PySide6.QtWidgets import QApplication, QMenu, QMessageBox, QSystemTrayIcon
 
-from . import __version__, media, theme
+from . import __version__, media, secrets, theme, wechat
 from .agent_window import AgentWindow
 from .chat import ChatWindow
 from .config import Config, LOG_PATH, default_output_dir
@@ -17,6 +17,7 @@ from .history import HistoryStore
 from .pet import PetWindow
 from .settings import SettingsDialog
 from .task_bubble import ChoiceBubble, ThinkingBubble
+from .workers import WeChatBackupWorker
 
 
 class HuaHuaApp(QObject):
@@ -43,6 +44,12 @@ class HuaHuaApp(QObject):
         self._focus_timer: QTimer | None = None
         self._focus_deadline = 0.0
         self._focus_tick: QTimer | None = None
+        self._wechat_worker: WeChatBackupWorker | None = None
+        if not self.config.get("wechat.storage"):
+            detected = wechat.detect_storage()
+            if detected:
+                self.config.set("wechat.storage", str(detected))
+                self.config.save()
 
         self._init_sound()
         self._init_tray()
@@ -54,6 +61,7 @@ class HuaHuaApp(QObject):
 
         QTimer.singleShot(700, self._greet)
         QTimer.singleShot(1600, self._first_run_hint)
+        QTimer.singleShot(12000, self._auto_wechat_backup)
 
     # ------------------------------------------------------------------
     def _wire(self):
@@ -200,6 +208,37 @@ class HuaHuaApp(QObject):
         elif not self.config.get("ui.onboarded", False):
             self.config.set("ui.onboarded", True)
             self.config.save()
+
+    def _auto_wechat_backup(self):
+        if self._quitting:
+            return
+        if not self.config.get("wechat.enabled", False):
+            return
+        if not self.config.get("wechat.auto_backup", False):
+            return
+        source = Path(str(self.config.get("wechat.storage", "") or ""))
+        token = secrets.unprotect(self.config.get("wechat.baidu_token_enc", ""))
+        if not source.is_dir() or not token:
+            return
+        if self._wechat_worker is not None and self._wechat_worker.isRunning():
+            return
+        remote = str(self.config.get("wechat.remote_dir", "/华华备份/微信") or "/华华备份/微信")
+        destination = self.config.path.parent / "wechat_backups"
+        worker = WeChatBackupWorker(source, destination, token, remote)
+        self._wechat_worker = worker
+
+        def done(result: str):
+            archive, _, _remote = result.partition("|")
+            self.config.set("wechat.last_backup", archive)
+            self.config.save()
+            self.tray.showMessage("微信备份完成", f"已上传到百度网盘：{_remote}", self.tray.icon(), 5000)
+
+        def failed(error: str):
+            self.tray.showMessage("微信备份失败", error[:180], self.tray.icon(), 6000)
+
+        worker.completed.connect(done)
+        worker.failed.connect(failed)
+        worker.start()
 
     # ------------------------------------------------------------------
     def open_chat(self, mode: str | None = None, session_id: str | None = None):

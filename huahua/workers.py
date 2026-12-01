@@ -10,6 +10,7 @@ from PySide6.QtCore import QThread, Signal
 
 from .api import ApiError, MoArkClient, Stopped
 from .config import LOG_PATH
+from .wechat import BaiduPanClient, create_backup
 
 
 def log_exception(where: str) -> None:
@@ -148,6 +149,40 @@ class VideoWorker(QThread):
         except Exception as e:
             log_exception("video")
             self.failed.emit(f"视频生成出了点小问题：{e}")
+
+
+class WeChatBackupWorker(QThread):
+    progress = Signal(str)
+    completed = Signal(str)
+    failed = Signal(str)
+
+    def __init__(self, source: Path, destination: Path, token: str, remote_dir: str):
+        super().__init__()
+        self.source = Path(source)
+        self.destination = Path(destination)
+        self.token = token
+        self.remote_dir = remote_dir
+        self.stop_event = threading.Event()
+
+    def stop(self) -> None:
+        self.stop_event.set()
+
+    def run(self) -> None:
+        try:
+            archive = create_backup(
+                self.source,
+                self.destination,
+                on_progress=self.progress.emit,
+                stop_event=self.stop_event,
+            )
+            self.progress.emit("微信记录打包完成，开始上传百度网盘…")
+            remote = BaiduPanClient(self.token, self.remote_dir).upload(
+                archive, on_progress=self.progress.emit
+            )
+            self.completed.emit(f"{archive}|{remote}")
+        except Exception as e:
+            log_exception("wechat-backup")
+            self.failed.emit(str(e) or "微信备份失败")
 
 
 class TestWorker(QThread):
